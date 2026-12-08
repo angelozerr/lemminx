@@ -130,4 +130,10 @@ public class MockXMLLanguageClient implements XMLLanguageClientAPI {
 		return actionableNotifications;
 	}
 
+	@Override
+	public void publishEmbeddedDocuments(EmbeddedDocumentsParams params) {
+		// TODO Auto-generated method stub
+		
+	}
+
 }

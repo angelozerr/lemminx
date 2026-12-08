@@ -105,6 +105,12 @@ public class TelemetryInitializationTest {
 			public void logMessage(MessageParams message) {
 
 			}
+
+			@Override
+			public void publishEmbeddedDocuments(EmbeddedDocumentsParams params) {
+				// TODO Auto-generated method stub
+				
+			}
 		};
 		languageServer.setClient(client);
 		return languageServer;

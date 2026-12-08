@@ -29,15 +29,14 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.stream.Collectors;
 
-import org.eclipse.lemminx.client.CodeLensKind;
 import org.eclipse.lemminx.client.ExtendedClientCapabilities;
 import org.eclipse.lemminx.client.LimitExceededWarner;
 import org.eclipse.lemminx.client.LimitFeature;
-import org.eclipse.lemminx.commons.config.ConfigurationField;
-import org.eclipse.lemminx.settings.XMLGeneralClientSettings;
 import org.eclipse.lemminx.commons.ModelTextDocument;
 import org.eclipse.lemminx.commons.ModelValidatorDelayer;
 import org.eclipse.lemminx.commons.TextDocument;
+import org.eclipse.lemminx.commons.config.ConfigurationField;
+import org.eclipse.lemminx.customservice.XMLLanguageClientAPI;
 import org.eclipse.lemminx.dom.DOMDocument;
 import org.eclipse.lemminx.dom.DOMParser;
 import org.eclipse.lemminx.extensions.contentmodel.settings.XMLValidationRootSettings;
@@ -45,16 +44,18 @@ import org.eclipse.lemminx.services.DocumentSymbolsResult;
 import org.eclipse.lemminx.services.SymbolInformationResult;
 import org.eclipse.lemminx.services.XMLLanguageService;
 import org.eclipse.lemminx.services.data.DataEntryField;
+import org.eclipse.lemminx.services.extensions.XMLExtensionsRegistry;
 import org.eclipse.lemminx.services.extensions.save.AbstractSaveContext;
 import org.eclipse.lemminx.settings.CompositeSettings;
 import org.eclipse.lemminx.settings.SharedSettings;
 import org.eclipse.lemminx.settings.XMLCodeLensSettings;
-import org.eclipse.lemminx.settings.XMLInlayHintSettings;
-import org.eclipse.lemminx.settings.XMLSemanticTokensSettings;
 import org.eclipse.lemminx.settings.XMLCompletionSettings;
 import org.eclipse.lemminx.settings.XMLFoldingSettings;
 import org.eclipse.lemminx.settings.XMLFormattingOptions;
+import org.eclipse.lemminx.settings.XMLGeneralClientSettings;
+import org.eclipse.lemminx.settings.XMLInlayHintSettings;
 import org.eclipse.lemminx.settings.XMLPreferences;
+import org.eclipse.lemminx.settings.XMLSemanticTokensSettings;
 import org.eclipse.lemminx.settings.XMLSymbolSettings;
 import org.eclipse.lemminx.utils.XMLPositionUtility;
 import org.eclipse.lsp4j.ClientCapabilities;
@@ -69,7 +70,6 @@ import org.eclipse.lsp4j.Command;
 import org.eclipse.lsp4j.CompletionItem;
 import org.eclipse.lsp4j.CompletionList;
 import org.eclipse.lsp4j.CompletionParams;
-import org.eclipse.lsp4j.Diagnostic;
 import org.eclipse.lsp4j.DefinitionParams;
 import org.eclipse.lsp4j.DidChangeTextDocumentParams;
 import org.eclipse.lsp4j.DidCloseTextDocumentParams;
@@ -115,10 +115,12 @@ import org.eclipse.lsp4j.TextDocumentContentChangeEvent;
 import org.eclipse.lsp4j.TextDocumentIdentifier;
 import org.eclipse.lsp4j.TextEdit;
 import org.eclipse.lsp4j.TypeDefinitionParams;
+import org.eclipse.lsp4j.VersionedTextDocumentIdentifier;
 import org.eclipse.lsp4j.WorkspaceEdit;
 import org.eclipse.lsp4j.jsonrpc.CancelChecker;
 import org.eclipse.lsp4j.jsonrpc.messages.Either;
 import org.eclipse.lsp4j.jsonrpc.messages.Either3;
+import org.w3c.dom.Attr;
 
 /**
  * XML text document service.
@@ -175,8 +177,7 @@ public class XMLTextDocumentService extends AbstractTextDocumentService<DOMDocum
 		public void refreshDiagnostics(Predicate<DOMDocument> filter) {
 			documents.all().stream().forEach(document -> {
 				DOMDocument xmlDocument = document.getModel();
-				if (xmlDocument != null && !documentsToValidate.contains(document)
-						&& filter.test(xmlDocument)) {
+				if (xmlDocument != null && !documentsToValidate.contains(document) && filter.test(xmlDocument)) {
 					documentsToValidate.add(document);
 				}
 			});
@@ -213,17 +214,16 @@ public class XMLTextDocumentService extends AbstractTextDocumentService<DOMDocum
 		this.limitExceededWarner = null;
 		this.xmlValidatorDelayer = new ModelValidatorDelayer<DOMDocument>((document) -> {
 			DOMDocument xmlDocument = document.getModel();
-			validate(xmlDocument, Collections.emptyMap())
-					.thenRun(() -> {
-						getXMLLanguageService().getDocumentLifecycleParticipants().forEach(participant -> {
-							try {
-								participant.didChange(xmlDocument);
-							} catch (Exception e) {
-								LOGGER.log(Level.SEVERE, "Error while processing didChange for the participant '"
-										+ participant.getClass().getName() + "'.", e);
-							}
-						});
-					});
+			validate(xmlDocument, Collections.emptyMap()).thenRun(() -> {
+				getXMLLanguageService().getDocumentLifecycleParticipants().forEach(participant -> {
+					try {
+						participant.didChange(xmlDocument);
+					} catch (Exception e) {
+						LOGGER.log(Level.SEVERE, "Error while processing didChange for the participant '"
+								+ participant.getClass().getName() + "'.", e);
+					}
+				});
+			});
 		});
 	}
 
@@ -281,8 +281,7 @@ public class XMLTextDocumentService extends AbstractTextDocumentService<DOMDocum
 					.setActionableNotificationSupport(extendedClientCapabilities.isActionableNotificationSupport());
 			sharedSettings.setOpenSettingsCommandSupport(extendedClientCapabilities.isOpenSettingsCommandSupport());
 			sharedSettings.setBindingWizardSupport(extendedClientCapabilities.isBindingWizardSupport());
-			sharedSettings.setTriggerSuggestCommandSupport(
-					extendedClientCapabilities.isTriggerSuggestCommandSupport());
+			sharedSettings.setTriggerSuggestCommandSupport(extendedClientCapabilities.isTriggerSuggestCommandSupport());
 		}
 
 	}
@@ -290,48 +289,45 @@ public class XMLTextDocumentService extends AbstractTextDocumentService<DOMDocum
 	@Override
 	public CompletableFuture<Either<List<CompletionItem>, CompletionList>> completion(CompletionParams params) {
 		return computeDOMAsyncCompose(params.getTextDocument(), (xmlDocument, cancelChecker) -> {
-			return getOrPullScopedSettings(params.getTextDocument().getUri())
-					.thenApply(scopedSettings -> {
-						CompletionList list = getXMLLanguageService().doComplete(xmlDocument, params.getPosition(),
-								scopedSettings, cancelChecker);
-						return Either.forRight(list);
-					});
+			return getOrPullScopedSettings(params.getTextDocument().getUri()).thenApply(scopedSettings -> {
+				CompletionList list = getXMLLanguageService().doComplete(xmlDocument, params.getPosition(),
+						scopedSettings, cancelChecker);
+				return Either.forRight(list);
+			});
 		});
 	}
 
 	@Override
 	public CompletableFuture<CompletionItem> resolveCompletionItem(CompletionItem unresolved) {
 		return computeDOMAsyncCompose(unresolved, unresolved.getData(), (xmlDocument, cancelChecker) -> {
-			return getOrPullScopedSettings(xmlDocument.getDocumentURI())
-					.thenApply(scopedSettings -> {
-						cancelChecker.checkCanceled();
-						return getXMLLanguageService().resolveCompletionItem(unresolved, xmlDocument,
-								scopedSettings, cancelChecker);
-					});
+			return getOrPullScopedSettings(xmlDocument.getDocumentURI()).thenApply(scopedSettings -> {
+				cancelChecker.checkCanceled();
+				return getXMLLanguageService().resolveCompletionItem(unresolved, xmlDocument, scopedSettings,
+						cancelChecker);
+			});
 		});
 	}
 
 	@Override
-	public CompletableFuture<Either<List<InlineCompletionItem>, InlineCompletionList>> inlineCompletion(InlineCompletionParams params) {
+	public CompletableFuture<Either<List<InlineCompletionItem>, InlineCompletionList>> inlineCompletion(
+			InlineCompletionParams params) {
 		return computeDOMAsyncCompose(params.getTextDocument(), (xmlDocument, cancelChecker) -> {
-			return getOrPullScopedSettings(params.getTextDocument().getUri())
-					.thenApply(scopedSettings -> {
-						InlineCompletionContext context = params.getContext();
-						InlineCompletionList list = getXMLLanguageService().doInlineCompletion(xmlDocument,
-								params.getPosition(), context, scopedSettings, cancelChecker);
-						return Either.forRight(list);
-					});
+			return getOrPullScopedSettings(params.getTextDocument().getUri()).thenApply(scopedSettings -> {
+				InlineCompletionContext context = params.getContext();
+				InlineCompletionList list = getXMLLanguageService().doInlineCompletion(xmlDocument,
+						params.getPosition(), context, scopedSettings, cancelChecker);
+				return Either.forRight(list);
+			});
 		});
 	}
 
 	@Override
 	public CompletableFuture<Hover> hover(HoverParams params) {
 		return computeDOMAsyncCompose(params.getTextDocument(), (xmlDocument, cancelChecker) -> {
-			return getOrPullScopedSettings(params.getTextDocument().getUri())
-					.thenApply(scopedSettings -> {
-						return getXMLLanguageService().doHover(xmlDocument, params.getPosition(), scopedSettings,
-								cancelChecker);
-					});
+			return getOrPullScopedSettings(params.getTextDocument().getUri()).thenApply(scopedSettings -> {
+				return getXMLLanguageService().doHover(xmlDocument, params.getPosition(), scopedSettings,
+						cancelChecker);
+			});
 		});
 	}
 
@@ -394,22 +390,20 @@ public class XMLTextDocumentService extends AbstractTextDocumentService<DOMDocum
 	@Override
 	public CompletableFuture<List<? extends TextEdit>> formatting(DocumentFormattingParams params) {
 		return computeDOMAsyncCompose(params.getTextDocument(), (xmlDocument, cancelChecker) -> {
-			return getOrPullScopedSettings(params.getTextDocument().getUri())
-					.thenApply(scopedSettings -> {
-						CompositeSettings settings = new CompositeSettings(scopedSettings, params.getOptions());
-						return getXMLLanguageService().format(xmlDocument, null, settings);
-					});
+			return getOrPullScopedSettings(params.getTextDocument().getUri()).thenApply(scopedSettings -> {
+				CompositeSettings settings = new CompositeSettings(scopedSettings, params.getOptions());
+				return getXMLLanguageService().format(xmlDocument, null, settings);
+			});
 		});
 	}
 
 	@Override
 	public CompletableFuture<List<? extends TextEdit>> rangeFormatting(DocumentRangeFormattingParams params) {
 		return computeDOMAsyncCompose(params.getTextDocument(), (xmlDocument, cancelChecker) -> {
-			return getOrPullScopedSettings(params.getTextDocument().getUri())
-					.thenApply(scopedSettings -> {
-						CompositeSettings settings = new CompositeSettings(scopedSettings, params.getOptions());
-						return getXMLLanguageService().format(xmlDocument, params.getRange(), settings);
-					});
+			return getOrPullScopedSettings(params.getTextDocument().getUri()).thenApply(scopedSettings -> {
+				CompositeSettings settings = new CompositeSettings(scopedSettings, params.getOptions());
+				return getXMLLanguageService().format(xmlDocument, params.getRange(), settings);
+			});
 		});
 	}
 
@@ -478,6 +472,12 @@ public class XMLTextDocumentService extends AbstractTextDocumentService<DOMDocum
 		}
 		// Remove the document from the cache and dispose it
 		documents.onDidCloseTextDocument(params);
+		
+		XMLLanguageClientAPI client = xmlLanguageServer.getLanguageClient();
+	    if (client != null) {
+	        VersionedTextDocumentIdentifier id = new VersionedTextDocumentIdentifier(params.getTextDocument().getUri(), 0);
+	        client.publishEmbeddedDocuments(new XMLLanguageClientAPI.EmbeddedDocumentsParams(id, Collections.emptyList()));
+	    }
 	}
 
 	@Override
@@ -535,8 +535,8 @@ public class XMLTextDocumentService extends AbstractTextDocumentService<DOMDocum
 		if (!documentIsOpen(uri)) {
 			// Document not managed (e.g. right-click from Explorer) — use the async
 			// URI-only path so participants can wait for their own readiness (e.g. scan).
-			return getXMLLanguageService().findReferencesByUri(uri, params.getPosition(), params.getContext(),
-					() -> {});
+			return getXMLLanguageService().findReferencesByUri(uri, params.getPosition(), params.getContext(), () -> {
+			});
 		}
 		return computeDOMAsync(params.getTextDocument(), (xmlDocument, cancelChecker) -> {
 			return getXMLLanguageService().findReferences(xmlDocument, params.getPosition(), params.getContext(),
@@ -570,40 +570,36 @@ public class XMLTextDocumentService extends AbstractTextDocumentService<DOMDocum
 	public CompletableFuture<List<Either<Command, CodeAction>>> codeAction(CodeActionParams params) {
 		return computeDOMAsyncCompose(params.getTextDocument(), (xmlDocument, cancelChecker) -> {
 			String uri = params.getTextDocument().getUri();
-			return getOrPullScopedSettings(uri)
-					.thenApply(scopedSettings -> {
-						return (List<Either<Command, CodeAction>>) getXMLLanguageService()
-								.doCodeActions(params.getContext(), params.getRange(), xmlDocument, scopedSettings,
-										cancelChecker) //
-								.stream() //
-								.map(ca -> {
-									if (codeActionLiteralSupport) {
-										Either<Command, CodeAction> e = Either.forRight(ca);
-										return e;
-									} else {
-										List<Object> arguments = Arrays.asList(uri,
-												xmlDocument.getTextDocument().getVersion(),
-												ca.getEdit().getDocumentChanges().get(0).getLeft().getEdits());
-										Command command = new Command(ca.getTitle(), "_xml.applyCodeAction",
-												arguments);
-										Either<Command, CodeAction> e = Either.forLeft(command);
-										return e;
-									}
-								}) //
-								.collect(Collectors.toList());
-					});
+			return getOrPullScopedSettings(uri).thenApply(scopedSettings -> {
+				return (List<Either<Command, CodeAction>>) getXMLLanguageService()
+						.doCodeActions(params.getContext(), params.getRange(), xmlDocument, scopedSettings,
+								cancelChecker) //
+						.stream() //
+						.map(ca -> {
+							if (codeActionLiteralSupport) {
+								Either<Command, CodeAction> e = Either.forRight(ca);
+								return e;
+							} else {
+								List<Object> arguments = Arrays.asList(uri, xmlDocument.getTextDocument().getVersion(),
+										ca.getEdit().getDocumentChanges().get(0).getLeft().getEdits());
+								Command command = new Command(ca.getTitle(), "_xml.applyCodeAction", arguments);
+								Either<Command, CodeAction> e = Either.forLeft(command);
+								return e;
+							}
+						}) //
+						.collect(Collectors.toList());
+			});
 		});
 	}
 
 	@Override
 	public CompletableFuture<CodeAction> resolveCodeAction(CodeAction unresolved) {
 		return computeDOMAsyncCompose(unresolved, unresolved.getData(), (xmlDocument, cancelChecker) -> {
-			return getOrPullScopedSettings(xmlDocument.getDocumentURI())
-					.thenApply(scopedSettings -> {
-						cancelChecker.checkCanceled();
-						return getXMLLanguageService().resolveCodeAction(unresolved, xmlDocument, scopedSettings,
-								cancelChecker);
-					});
+			return getOrPullScopedSettings(xmlDocument.getDocumentURI()).thenApply(scopedSettings -> {
+				cancelChecker.checkCanceled();
+				return getXMLLanguageService().resolveCodeAction(unresolved, xmlDocument, scopedSettings,
+						cancelChecker);
+			});
 		});
 	}
 
@@ -699,10 +695,12 @@ public class XMLTextDocumentService extends AbstractTextDocumentService<DOMDocum
 	 * Re-validates all open documents accepted by {@code documentFilter}, pushing
 	 * updated diagnostics via {@code textDocument/publishDiagnostics}.
 	 *
-	 * <p>Called by {@link XMLExtensionsRegistry#refreshDiagnostics} when an async
-	 * event (e.g. workspace index scan completed) invalidates diagnostic results for
-	 * a subset of open documents. Uses the same batched validation path as
-	 * {@link org.eclipse.lemminx.services.extensions.save.ISaveContext#refreshDiagnostics} + {@code triggerValidationIfNeeded}.
+	 * <p>
+	 * Called by {@link XMLExtensionsRegistry#refreshDiagnostics} when an async
+	 * event (e.g. workspace index scan completed) invalidates diagnostic results
+	 * for a subset of open documents. Uses the same batched validation path as
+	 * {@link org.eclipse.lemminx.services.extensions.save.ISaveContext#refreshDiagnostics}
+	 * + {@code triggerValidationIfNeeded}.
 	 */
 	void refreshDiagnostics(Predicate<DOMDocument> documentFilter) {
 		List<ModelTextDocument<DOMDocument, SharedSettings>> toValidate = new ArrayList<>();
@@ -756,22 +754,28 @@ public class XMLTextDocumentService extends AbstractTextDocumentService<DOMDocum
 	void validate(TextDocument document, boolean withDelay) throws CancellationException {
 		if (withDelay) {
 			xmlValidatorDelayer.validateWithDelay((ModelTextDocument<DOMDocument, SharedSettings>) document);
+			DOMDocument xmlDocument = ((ModelTextDocument<DOMDocument, SharedSettings>) document).getModel();
+			publishEmbeddedDocuments(xmlDocument);
 		} else {
 			CompletableFuture.runAsync(() -> {
 				DOMDocument xmlDocument = ((ModelTextDocument<DOMDocument, SharedSettings>) document).getModel();
-				validate(xmlDocument, Collections.emptyMap())
-						.thenRun(() -> {
-							getXMLLanguageService().getDocumentLifecycleParticipants().forEach(participant -> {
-								try {
-									participant.didOpen(xmlDocument);
-								} catch (Exception e) {
-									LOGGER.log(Level.SEVERE, "Error while processing didOpen for the participant '"
-											+ participant.getClass().getName() + "'.", e);
-								}
-							});
-						});
+				
+				publishEmbeddedDocuments(xmlDocument);
+				
+				validate(xmlDocument, Collections.emptyMap()).thenRun(() -> {
+					getXMLLanguageService().getDocumentLifecycleParticipants().forEach(participant -> {
+						try {
+							participant.didOpen(xmlDocument);
+						} catch (Exception e) {
+							LOGGER.log(Level.SEVERE, "Error while processing didOpen for the participant '"
+									+ participant.getClass().getName() + "'.", e);
+						}
+					});
+				});
 			});
 		}
+		
+		
 	}
 
 	/**
@@ -783,19 +787,17 @@ public class XMLTextDocumentService extends AbstractTextDocumentService<DOMDocum
 	CompletableFuture<Void> validate(DOMDocument xmlDocument, Map<String, Object> validationArgs) {
 		CancelChecker cancelChecker = xmlDocument.getCancelChecker();
 		cancelChecker.checkCanceled();
-		return getOrPullScopedSettings(xmlDocument.getDocumentURI())
-				.thenAccept(scopedSettings -> {
-					try {
-						cancelChecker.checkCanceled();
-						getXMLLanguageService().publishDiagnostics(xmlDocument,
-								params -> xmlLanguageServer.getLanguageClient().publishDiagnostics(params),
-								(doc) -> triggerValidationFor(doc, TriggeredBy.Other),
-								scopedSettings.getValidationSettings(),
-								validationArgs, cancelChecker);
-					} catch (CancellationException e) {
-						// Document was modified while waiting for settings; skip validation
-					}
-				});
+		return getOrPullScopedSettings(xmlDocument.getDocumentURI()).thenAccept(scopedSettings -> {
+			try {
+				cancelChecker.checkCanceled();
+				getXMLLanguageService().publishDiagnostics(xmlDocument,
+						params -> xmlLanguageServer.getLanguageClient().publishDiagnostics(params),
+						(doc) -> triggerValidationFor(doc, TriggeredBy.Other), scopedSettings.getValidationSettings(),
+						validationArgs, cancelChecker);
+			} catch (CancellationException e) {
+				// Document was modified while waiting for settings; skip validation
+			}
+		});
 	}
 
 	private XMLLanguageService getXMLLanguageService() {
@@ -814,7 +816,8 @@ public class XMLTextDocumentService extends AbstractTextDocumentService<DOMDocum
 		boolean oldEnabled = sharedSettings.getCodeLensSettings().isEnabled();
 		sharedSettings.getCodeLensSettings().merge(newSettings);
 		// Refresh code lenses when enabled state changes and client supports it
-		// (skip during initialization: LSP forbids server-to-client requests before InitializeResult)
+		// (skip during initialization: LSP forbids server-to-client requests before
+		// InitializeResult)
 		if (initialized && oldEnabled != sharedSettings.getCodeLensSettings().isEnabled()
 				&& sharedSettings.getCodeLensSettings().isRefreshSupport()) {
 			xmlLanguageServer.getLanguageClient().refreshCodeLenses();
@@ -841,7 +844,8 @@ public class XMLTextDocumentService extends AbstractTextDocumentService<DOMDocum
 		boolean oldEnabled = sharedSettings.getSemanticTokensSettings().isEnabled();
 		sharedSettings.getSemanticTokensSettings().merge(newSettings);
 		// Refresh semantic tokens when enabled state changes and client supports it
-		// (skip during initialization: LSP forbids server-to-client requests before InitializeResult)
+		// (skip during initialization: LSP forbids server-to-client requests before
+		// InitializeResult)
 		if (initialized && oldEnabled != sharedSettings.getSemanticTokensSettings().isEnabled()
 				&& sharedSettings.getSemanticTokensSettings().isRefreshSupport()) {
 			xmlLanguageServer.getLanguageClient().refreshSemanticTokens();
@@ -959,5 +963,45 @@ public class XMLTextDocumentService extends AbstractTextDocumentService<DOMDocum
 			this.limitExceededWarner = new LimitExceededWarner(this.xmlLanguageServer);
 		}
 		return this.limitExceededWarner;
+	}
+
+	// 3. Les méthodes utilitaires directement dans XMLTextDocumentService :
+	private void publishEmbeddedDocuments(DOMDocument doc) {
+		XMLLanguageClientAPI client = xmlLanguageServer.getLanguageClient();
+		if (client == null || doc == null || doc.getDocumentElement() == null) {
+			return;
+		}
+
+		List<XMLLanguageClientAPI.EmbeddedDocument> embeddedDocs = new ArrayList<>();
+		collectScriptElements(doc.getDocumentElement(), doc, embeddedDocs);
+
+		VersionedTextDocumentIdentifier id = new VersionedTextDocumentIdentifier(doc.getDocumentURI(),
+				doc.getTextDocument().getVersion());
+		client.publishEmbeddedDocuments(new XMLLanguageClientAPI.EmbeddedDocumentsParams(id, embeddedDocs));
+	}
+
+	private void collectScriptElements(org.eclipse.lemminx.dom.DOMNode node, DOMDocument doc,
+			List<XMLLanguageClientAPI.EmbeddedDocument> result) {
+		if (node.isElement() && "script".equals(node.getNodeName())) {
+			org.eclipse.lemminx.dom.DOMElement script = (org.eclipse.lemminx.dom.DOMElement) node;
+			if (script.getStartTagCloseOffset() != -1
+					&& script.getEndTagOpenOffset() > script.getStartTagCloseOffset()) {
+				int startOffset = script.getStartTagCloseOffset() + 1;
+				int endOffset = script.getEndTagOpenOffset();
+
+				String lang = script.getAttribute("lang");
+				
+				Range range = XMLPositionUtility.createRange(startOffset, endOffset, doc);
+				String virtualUri = "embedded://lemminx/" + Integer.toHexString(doc.getDocumentURI().hashCode()) + "/"
+						+ result.size() + "." + (lang== null ? "js" : lang);
+				
+				String l = lang != null && !lang.isEmpty() ? lang : "javascript";
+				result.add(new XMLLanguageClientAPI.EmbeddedDocument(virtualUri, l, List.of(range)));
+			}
+		}
+
+		for (org.eclipse.lemminx.dom.DOMNode child : node.getChildren()) {
+			collectScriptElements(child, doc, result);
+		}
 	}
 }

@@ -12,9 +12,12 @@
  */
 package org.eclipse.lemminx.customservice;
 
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
 import org.eclipse.lsp4j.ExecuteCommandParams;
+import org.eclipse.lsp4j.Range;
+import org.eclipse.lsp4j.VersionedTextDocumentIdentifier;
 import org.eclipse.lsp4j.jsonrpc.services.JsonNotification;
 import org.eclipse.lsp4j.jsonrpc.services.JsonRequest;
 import org.eclipse.lsp4j.jsonrpc.services.JsonSegment;
@@ -36,7 +39,7 @@ public interface XMLLanguageClientAPI extends LanguageClient {
 	default void actionableNotification(ActionableNotification command) {
 		throw new UnsupportedOperationException();
 	}
-	
+
 	/**
 	 * Executes the command on the client which gives an opportunity to execute a
 	 * command registered by a different Language Server
@@ -48,5 +51,70 @@ public interface XMLLanguageClientAPI extends LanguageClient {
 	default CompletableFuture<Object> executeClientCommand(ExecuteCommandParams params) {
 		throw new UnsupportedOperationException();
 	}
-	
+
+	@JsonNotification("embeddedDocuments")
+	void publishEmbeddedDocuments(EmbeddedDocumentsParams params);
+
+	class EmbeddedDocumentsParams {
+		private VersionedTextDocumentIdentifier textDocument;
+		private List<EmbeddedDocument> documents;
+
+		public EmbeddedDocumentsParams(VersionedTextDocumentIdentifier textDocument, List<EmbeddedDocument> documents) {
+			this.textDocument = textDocument;
+			this.documents = documents;
+		}
+
+		public VersionedTextDocumentIdentifier getTextDocument() {
+			return textDocument;
+		}
+
+		public void setTextDocument(VersionedTextDocumentIdentifier textDocument) {
+			this.textDocument = textDocument;
+		}
+
+		public List<EmbeddedDocument> getDocuments() {
+			return documents;
+		}
+
+		public void setDocuments(List<EmbeddedDocument> documents) {
+			this.documents = documents;
+		}
+	}
+
+	class EmbeddedDocument {
+		private String uri;
+		private String languageId;
+		private List<Range> ranges;
+
+		public EmbeddedDocument(String uri, String languageId, List<Range> ranges) {
+			this.uri = uri;
+			this.languageId = languageId;
+			this.ranges = ranges;
+		}
+
+		public String getUri() {
+			return uri;
+		}
+
+		public void setUri(String uri) {
+			this.uri = uri;
+		}
+
+		public String getLanguageId() {
+			return languageId;
+		}
+
+		public void setLanguageId(String languageId) {
+			this.languageId = languageId;
+		}
+
+		public List<Range> getRanges() {
+			return ranges;
+		}
+
+		public void setRanges(List<Range> ranges) {
+			this.ranges = ranges;
+		}
+	}
+
 }
